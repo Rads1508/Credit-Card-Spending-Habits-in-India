@@ -1,0 +1,154 @@
+-- write 4-6 queries to explore the dataset and put your findings.
+select distinct city
+from credit_card_transactions;  -- 986 cities
+
+select distinct card_type
+from credit_card_transactions;  -- Gold, Platinum, Silver, Signature (4)
+
+select distinct exp_type
+from credit_card_transactions;  -- Bills, Food, Entertainment, Grocery, Fuel, Travel (6)
+
+select min(transaction_date) as start_date, max(transaction_date) as end_date  -- 4/10/13 to 26/05/15
+from credit_card_transactions;
+
+-- solve below questions:
+-- 1. write a query to print top 5 cities with highest spends and their percentage contribution of total credit card spends.
+-- Sol 1:
+select city, sum(amount) as total_spends,
+	round(sum(amount)*100.0/ (select sum(amount) from credit_card_transactions),2) as pct_contribution
+from credit_card_transactions
+group by city
+order by total_spends desc
+limit 5;
+
+-- Sol 2:
+with cte1 as (
+select city, sum(amount) as total_spends
+from credit_card_transactions
+group by city)
+select *, round((total_spends*100.0)/(select sum(amount) from credit_card_transactions),2) as pct_contribution
+from cte1
+order by total_spends desc
+limit 5;
+
+-- 2. write a query to print highest spend month and amount spent in that month for each card type.
+-- Sol 1:
+with cte1 as (
+select card_type, date_format(transaction_date, '%Y-%m') as mnth, sum(amount) as total_spend,
+	row_number() over(partition by card_type order by sum(amount) desc) as rn
+from credit_card_transactions
+group by card_type, mnth)
+select mnth, card_type, total_spend
+from cte1
+where rn= 1;
+
+-- Sol 2:
+with cte1 as (
+select card_type, date_format(transaction_date, '%Y-%m') as mnth, sum(amount) as total_spend
+from credit_card_transactions
+group by card_type, mnth)
+select mnth, card_type, total_spend
+from (select *, row_number() over(partition by card_type order by total_spend desc) as rn
+from cte1) A
+where rn= 1;
+
+-- 3. write a query to print the transaction details (all columns from the table) for each card type when
+-- it reaches a cumulative of 1000000 total spends(We should have 4 rows in the o/p one for each card type)
+with cte1 as (
+	select *, sum(amount) over(partition by card_type order by transaction_date, transaction_id) as cumulative_spend
+	from credit_card_transactions),
+cte2 as (
+	select *, row_number() over(partition by card_type order by cumulative_spend) as rn
+	from cte1
+	where cumulative_spend>= 1000000)
+select * from cte2 where rn=1;
+
+-- 4. write a query to find city which had lowest percentage spend for gold card type
+with cte1 as (
+	select city, card_type, sum(amount) as total_spend, sum(case when card_type= 'Gold' then amount end) as gold_spend
+	from credit_card_transactions
+	group by city, card_type)
+select city, sum(gold_spend)*100.0/sum(total_spend) as gold_spend_pct
+from cte1
+group by city
+having sum(gold_spend) is not null
+order by gold_spend_pct
+limit 1;
+
+-- 5. write a query to print 3 columns: city, highest_expense_type, lowest_expense_type (example format: Delhi, bills, Fuel)
+with cte1 as (
+	select city, exp_type, sum(amount) as total_amount
+	from credit_card_transactions
+	group by city, exp_type),
+cte2 as (
+	select *, row_number() over(partition by city order by total_amount desc) as rn_desc,
+	row_number() over(partition by city order by total_amount) as rn_asc
+	from cte1)
+select city, max(case when rn_desc=1 then exp_type end) as highest_exp_type,
+max(case when rn_asc=1 then exp_type end) as lowest_exp_type
+from cte2
+group by city;
+
+-- 6. write a query to find percentage contribution of spends by females for each expense type
+-- Sol 1:
+	with cte1 as (
+	select exp_type, sum(amount) as total_spend, sum(case when gender= 'F' then amount end) as female_spend
+	from credit_card_transactions
+	group by exp_type)
+select exp_type, (female_spend*100.0)/total_spend as female_contribution_pct
+from cte1
+order by female_contribution_pct desc;
+
+-- Sol 2:
+select exp_type, sum(case when gender= 'F' then amount end)*100.0/sum(amount) as female_contribution_pct
+from credit_card_transactions
+group by exp_type
+order by female_contribution_pct desc;
+
+-- 7. which card and expense type combination saw highest month over month growth in Jan-2014
+-- Sol 1:
+with cte1 as (
+	select  year(transaction_date) yr, month(transaction_date) mnth, card_type, exp_type, sum(amount) as total_amount
+	from credit_card_transactions
+	group by mnth, yr, card_type, exp_type),
+cte2 as (
+	select *, lag(total_amount) over(partition by card_type, exp_type order by yr, mnth) as prev_amount
+	from cte1)
+select *, (total_amount-prev_amount)/prev_amount as mom_growth
+from cte2
+where mnth= 1 and yr= 2014
+order by mom_growth desc
+limit 1;
+
+-- Sol 2:
+with cte1 as (
+	select  year(transaction_date) yr, month(transaction_date) mnth, card_type, exp_type, sum(amount) as total_amount
+	from credit_card_transactions
+	group by mnth, yr, card_type, exp_type)
+select *, (total_amount-prev_amount)/prev_amount as mom_growth
+from (
+	select *, lag(total_amount) over(partition by card_type, exp_type order by yr, mnth) as prev_amount
+	from cte1) A
+where mnth= 1 and yr= 2014
+order by mom_growth desc
+limit 1;
+
+-- 8. During weekends which city has highest total spend to total no of transcations ratio
+select city, sum(amount)*100.0/count(1) as ratio
+from credit_card_transactions
+where dayofweek(transaction_date) in (1,7) 
+group by city
+order by ratio desc
+limit 1;
+
+-- 9. Which city took least number of days to reach its 500th transaction after the first transaction in that city
+with cte1 as (
+select city, transaction_date, row_number() over(partition by city order by transaction_date) as rn
+from credit_card_transactions)
+select city, datediff(max(transaction_date), min(transaction_date)) as no_of_days
+from cte1
+where rn=1 or rn= 500
+group by city
+having count(1)= 2  -- doing having here as if there is only rn=1 for a city but no 500 then min & max will be same so this ensures that
+order by no_of_days  -- only those cities are selected which has both row numbers
+limit 1;
